@@ -8,6 +8,21 @@ const TIKTOK_HOSTS = new Set([
   'vm.tiktok.com',
   'vt.tiktok.com',
 ]);
+const VIDEO_HOST_SUFFIXES = [
+  'tiktok.com',
+  'tiktokcdn.com',
+  'tiktokcdn-us.com',
+  'tiktokv.com',
+  'tiktokv.us',
+  'tiktokv.eu',
+  'byteoversea.com',
+  'bytefcdn-oversea.com',
+  'byteicdn.com',
+  'ibytedtos.com',
+  'bytegecko.com',
+  'bytedance.com',
+  'tikwm.com',
+];
 
 function getHttpsAuthority(value) {
   if (typeof value !== 'string') return null;
@@ -18,6 +33,28 @@ function getHttpsAuthority(value) {
 export function supportsTikTokUrl(value) {
   const authority = getHttpsAuthority(value);
   return authority !== null && TIKTOK_HOSTS.has(authority);
+}
+
+function isAllowedVideoUrl(value) {
+  if (typeof value !== 'string') return false;
+
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+
+  const host = parsed.hostname.toLowerCase();
+  // Reject IP literals and local/internal names; only known TikTok/TikWM domains
+  // and their subdomains may be used as media hosts.
+  if (host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(host)) return false;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return false;
+
+  return VIDEO_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 
 export async function resolveTikTokVideo(url) {
@@ -49,8 +86,7 @@ export async function resolveTikTokVideo(url) {
     throw error;
   }
 
-  const videoAuthority = getHttpsAuthority(videoUrl);
-  if (!videoAuthority || videoAuthority.includes('@')) {
+  if (!isAllowedVideoUrl(videoUrl)) {
     const error = new Error('TikTok resolver returned an invalid video URL');
     error.code = 'VIDEO_UNAVAILABLE';
     throw error;

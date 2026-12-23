@@ -1,8 +1,8 @@
-import { api, InputFile } from 'sdk';
+import { api, InputFile, kv } from 'sdk';
 import { downloadVideoFile, MAX_VIDEO_BYTES } from '../lib/download.js';
 import { resolveVideo } from '../lib/platforms.js';
 
-export default async function ({ chatId, url }) {
+export default async function ({ chatId, senderId, url }) {
   let resolvedVideoUrl;
 
   try {
@@ -16,13 +16,24 @@ export default async function ({ chatId, url }) {
     }
 
     resolvedVideoUrl = video.url;
-    await api.sendChatAction({ chat_id: chatId, action: 'upload_video' });
-    const file = await downloadVideoFile(video.url);
-    await api.sendVideo({
+    const deliveryMode = senderId === undefined || (await kv.get(`delivery-mode:${senderId}`)) !== 'file'
+      ? 'video'
+      : 'file';
+    await api.sendChatAction({
       chat_id: chatId,
-      video: new InputFile(file.bytes, 'tiktok-video.mp4', { type: file.contentType }),
-      supports_streaming: true,
+      action: deliveryMode === 'file' ? 'upload_document' : 'upload_video',
     });
+    const file = await downloadVideoFile(video.url);
+    const upload = new InputFile(file.bytes, 'tiktok-video.mp4', { type: file.contentType });
+    if (deliveryMode === 'file') {
+      await api.sendDocument({ chat_id: chatId, document: upload });
+    } else {
+      await api.sendVideo({
+        chat_id: chatId,
+        video: upload,
+        supports_streaming: true,
+      });
+    }
   } catch (error) {
     console.error('TikTok video task failed:', error?.code ?? error?.message ?? 'unknown error');
 
