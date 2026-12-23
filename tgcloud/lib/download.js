@@ -1,28 +1,26 @@
 import { fetch } from 'sdk';
+import { getTikTokMediaHost, isAllowedTikTokMediaUrl } from './platforms/tiktok.js';
 
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 export async function downloadVideoFile(url) {
-  const response = await fetch(url, { redirect: 'manual' });
-  // Do not follow resolver/CDN redirects. The platform fetch client may expose a
-  // final URL if it follows one despite the manual redirect setting, so validate it
-  // as a second line of defense before consuming the body.
-  if (response.status >= 300 && response.status < 400) {
-    throw new Error('The media server returned a redirect');
-  }
-  if (response.url) {
-    let finalUrl;
-    let requestedUrl;
-    try {
-      finalUrl = new URL(response.url).href;
-      requestedUrl = new URL(url).href;
-    } catch {
-      throw new Error('The media server returned an invalid address');
-    }
-    if (finalUrl !== requestedUrl) throw new Error('The media server redirected to another address');
+  const response = await fetch(url, {
+    headers: { Referer: 'https://www.tikwm.com/' },
+  });
+  // The Serverless fetch client follows redirects automatically. Validate the
+  // final destination so legitimate TikTok CDN redirects work while unknown
+  // destinations are rejected before their response body is consumed.
+  if (response.url && !isAllowedTikTokMediaUrl(response.url)) {
+    const error = new Error('The media server redirected to an untrusted domain');
+    error.code = 'MEDIA_REDIRECT_UNTRUSTED';
+    error.host = getTikTokMediaHost(response.url) ?? 'invalid URL';
+    throw error;
   }
   if (!response.ok) {
-    throw new Error('The media server could not provide the video');
+    const error = new Error('The media server could not provide the video');
+    error.code = 'MEDIA_HTTP_ERROR';
+    error.status = response.status;
+    throw error;
   }
 
   const declaredLength = Number(response.headers.get('content-length'));
@@ -46,7 +44,9 @@ export async function downloadVideoFile(url) {
   }
 
   if (totalBytes === 0) {
-    throw new Error('The media server returned an empty video');
+    const error = new Error('The media server returned an empty video');
+    error.code = 'MEDIA_EMPTY';
+    throw error;
   }
 
   const bytes = new Uint8Array(totalBytes);
@@ -56,9 +56,17 @@ export async function downloadVideoFile(url) {
     offset += chunk.byteLength;
   }
 
-  const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim();
+  const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType && !contentType.startsWith('video/')
+      && contentType !== 'application/octet-stream' && contentType !== 'application/mp4') {
+    const error = new Error('The media server returned a non-video response');
+    error.code = 'MEDIA_NOT_VIDEO';
+    throw error;
+  }
   return {
     bytes,
-    contentType: contentType?.startsWith('video/') ? contentType : 'video/mp4',
+    contentType: contentType?.startsWith('video/') || contentType === 'application/mp4'
+      ? contentType
+      : 'video/mp4',
   };
 }

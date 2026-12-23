@@ -22,7 +22,14 @@ const VIDEO_HOST_SUFFIXES = [
   'bytegecko.com',
   'bytedance.com',
   'tikwm.com',
+  'tiktokcdn.com.akamaized.net',
+  'tiktokcdn-us.com.akamaized.net',
+  'tiktokcdn-eu.com.akamaized.net',
 ];
+const VIDEO_EXACT_HOSTS = new Set([
+  'v16m-default.akamaized.net',
+  'p16-tiktokcdn-com.akamaized.net',
+]);
 
 function getHttpsAuthority(value) {
   if (typeof value !== 'string') return null;
@@ -35,26 +42,43 @@ export function supportsTikTokUrl(value) {
   return authority !== null && TIKTOK_HOSTS.has(authority);
 }
 
-function isAllowedVideoUrl(value) {
-  if (typeof value !== 'string') return false;
+function parseHttpsAuthority(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^https:\/\/([^/?#\s]+)(?:[/?#][^\s]*)?$/i);
+  if (!match) return null;
 
-  let parsed;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return false;
+  const authority = match[1];
+  if (authority.includes('@') || authority.includes('\\')) return null;
+  const authorityMatch = authority.match(/^([a-z0-9.-]+)(?::([0-9]{1,5}))?$/i);
+  if (!authorityMatch) return null;
+
+  const hostname = authorityMatch[1].toLowerCase();
+  const port = authorityMatch[2];
+  if (port && Number(port) !== 443) return null;
+  if (hostname.length > 253 || hostname.startsWith('.') || hostname.endsWith('.') || hostname.includes('..')) {
+    return null;
+  }
+  if (hostname.split('.').some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
+    return null;
   }
 
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
-  if (parsed.port && parsed.port !== '443') return false;
+  return hostname;
+}
 
-  const host = parsed.hostname.toLowerCase();
+export function getTikTokMediaHost(value) {
+  return parseHttpsAuthority(value);
+}
+
+export function isAllowedTikTokMediaUrl(value) {
+  const host = parseHttpsAuthority(value);
+  if (!host) return false;
   // Reject IP literals and local/internal names; only known TikTok/TikWM domains
   // and their subdomains may be used as media hosts.
-  if (host.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(host)) return false;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(host)) return false;
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return false;
 
-  return VIDEO_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  return VIDEO_EXACT_HOSTS.has(host)
+    || VIDEO_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 
 export async function resolveTikTokVideo(url) {
@@ -67,7 +91,10 @@ export async function resolveTikTokVideo(url) {
   });
 
   if (!response.ok) {
-    throw new Error('TikTok resolver request failed');
+    const error = new Error('TikTok resolver request failed');
+    error.code = 'RESOLVER_HTTP_ERROR';
+    error.status = response.status;
+    throw error;
   }
 
   const payload = await response.json();
@@ -79,16 +106,43 @@ export async function resolveTikTokVideo(url) {
 
   // TikWM's HD stream is preferred; use its standard no-watermark stream when
   // an HD rendition is not available for this video.
-  const videoUrl = payload.data.hdplay || payload.data.play;
-  if (typeof videoUrl !== 'string') {
+  const rawVideoUrls = [payload.data.hdplay, payload.data.play]
+    .filter((value) => typeof value === 'string' && value.trim());
+  if (rawVideoUrls.length === 0) {
     const error = new Error('TikTok video has no downloadable rendition');
     error.code = 'VIDEO_UNAVAILABLE';
     throw error;
   }
 
-  if (!isAllowedVideoUrl(videoUrl)) {
-    const error = new Error('TikTok resolver returned an invalid video URL');
-    error.code = 'VIDEO_UNAVAILABLE';
+  // Prefer HD, but fall back to TikWM's standard no-watermark URL if the HD
+  // rendition is malformed or points outside the media-host allowlist.
+  let videoUrl = null;
+  let rejectedHost = 'invalid URL';
+  for (const rawVideoUrl of rawVideoUrls) {
+    const value = rawVideoUrl.trim();
+    let candidate;
+    if (/^https?:/i.test(value)) {
+      candidate = value;
+    } else if (value.startsWith('//')) {
+      candidate = `https:${value}`;
+    } else if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+      candidate = value;
+    } else {
+      // TikWM may return root-relative (/video/...) or relative (video/...) paths.
+      candidate = `https://www.tikwm.com/${value.replace(/^\/+/, '')}`;
+    }
+
+    if (isAllowedTikTokMediaUrl(candidate)) {
+      videoUrl = candidate;
+      break;
+    }
+    rejectedHost = getTikTokMediaHost(candidate) ?? 'invalid URL';
+  }
+
+  if (!videoUrl) {
+    const error = new Error('TikTok resolver returned no valid, allowed video URL');
+    error.code = 'RESOLVER_URL_UNTRUSTED';
+    error.host = rejectedHost;
     throw error;
   }
 
