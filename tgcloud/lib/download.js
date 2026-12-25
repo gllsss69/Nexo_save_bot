@@ -1,19 +1,28 @@
 import { fetch } from 'sdk';
 import { getTikTokMediaHost, isAllowedTikTokMediaUrl } from './platforms/tiktok.js';
+import { COBALT_API_URL, getCobaltMediaHost, isAllowedCobaltMediaUrl } from './platforms/youtube.js';
 
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
-export async function downloadVideoFile(url) {
+export async function downloadVideoFile(url, platform = 'tiktok') {
+  const isAllowedMediaUrl = platform === 'youtube-shorts'
+    ? isAllowedCobaltMediaUrl
+    : isAllowedTikTokMediaUrl;
+  const getMediaHost = platform === 'youtube-shorts'
+    ? getCobaltMediaHost
+    : getTikTokMediaHost;
+  const referer = platform === 'youtube-shorts' ? COBALT_API_URL : 'https://www.tikwm.com/';
+
   const response = await fetch(url, {
-    headers: { Referer: 'https://www.tikwm.com/' },
+    headers: { Referer: referer },
   });
   // The Serverless fetch client follows redirects automatically. Validate the
   // final destination so legitimate TikTok CDN redirects work while unknown
   // destinations are rejected before their response body is consumed.
-  if (response.url && !isAllowedTikTokMediaUrl(response.url)) {
+  if (response.url && !isAllowedMediaUrl(response.url)) {
     const error = new Error('The media server redirected to an untrusted domain');
     error.code = 'MEDIA_REDIRECT_UNTRUSTED';
-    error.host = getTikTokMediaHost(response.url) ?? 'invalid URL';
+    error.host = getMediaHost(response.url) ?? 'invalid URL';
     throw error;
   }
   if (!response.ok) {

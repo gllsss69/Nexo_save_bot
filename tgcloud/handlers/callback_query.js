@@ -3,8 +3,8 @@ import { api, kv } from 'sdk';
 function settingsKeyboard(userId, mode) {
   return {
     inline_keyboard: [[
-      { text: mode === 'video' ? '✓ Send as video' : 'Send as video', callback_data: `delivery:video:${userId}` },
-      { text: mode === 'file' ? '✓ Send as file' : 'Send as file', callback_data: `delivery:file:${userId}` },
+      { text: mode === 'video' ? '✅ Send as video' : 'Send as video', callback_data: `delivery:video:${userId}` },
+      { text: mode === 'file' ? '✅ Send as file' : 'Send as file', callback_data: `delivery:file:${userId}` },
     ]],
   };
 }

@@ -5,7 +5,7 @@ const DOWNLOAD_LIMIT = 5;
 const DOWNLOAD_WINDOW_SECONDS = 60;
 
 const WELCOME = [
-  'Hi! I can help you download public TikTok videos without a watermark.',
+  'Hi! I can help you download public TikTok videos and YouTube Shorts.',
   '',
   'Send me a video link, and I’ll send it back here in the best quality available.',
   '',
@@ -40,8 +40,8 @@ export default async function (message) {
       text: `Choose how I should send downloaded videos.\nCurrent setting: ${modeLabel}.`,
       reply_markup: {
         inline_keyboard: [[
-          { text: mode === 'video' ? '✓ Send as video' : 'Send as video', callback_data: `delivery:video:${senderId}` },
-          { text: mode === 'file' ? '✓ Send as file' : 'Send as file', callback_data: `delivery:file:${senderId}` },
+          { text: mode === 'video' ? '✅ Send as video' : 'Send as video', callback_data: `delivery:video:${senderId}` },
+          { text: mode === 'file' ? '✅ Send as file' : 'Send as file', callback_data: `delivery:file:${senderId}` },
         ]],
       },
     });
@@ -52,7 +52,7 @@ export default async function (message) {
   if (!url) {
     await api.sendMessage({
       chat_id: chatId,
-      text: 'Please send a link to a public TikTok video, for example: https://www.tiktok.com/@name/video/1234567890',
+      text: 'Please send a public TikTok video or YouTube Shorts link. Example: https://www.youtube.com/shorts/VIDEO_ID',
     });
     return;
   }
@@ -61,7 +61,7 @@ export default async function (message) {
     if (!supportsVideoUrl(url)) {
       await api.sendMessage({
         chat_id: chatId,
-        text: 'I currently support TikTok links only. Please send a link to a TikTok video.',
+        text: 'I currently support TikTok videos and YouTube Shorts links.',
       });
       return;
     }
@@ -85,7 +85,7 @@ export default async function (message) {
       text: 'Link received. I’m downloading the video and will send it here as soon as it’s ready.',
     });
   } catch (error) {
-    console.error('TikTok download task could not be queued:', error?.code ?? error?.message ?? 'unknown error');
+    console.error('Video download task could not be queued:', error?.code ?? error?.message ?? 'unknown error');
     await api.sendMessage({
       chat_id: chatId,
       text: 'I couldn’t start the download. Please try again a little later.',
